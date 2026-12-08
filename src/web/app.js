@@ -7600,7 +7600,8 @@ function init() {
     printerModelSelect.value = 'auto';
   });
 
-  $('#print-settings-save').addEventListener('click', () => {
+  // Save the settings in the dialog (also used by "Save & Print")
+  const savePrintSettings = () => {
     state.printSettings.density = parseInt(densitySlider.value);
     state.printSettings.copies = Math.max(PRINT.MIN_COPIES, Math.min(PRINT.MAX_COPIES, parseInt(copiesInput.value) || PRINT.DEFAULT_COPIES));
     state.printSettings.feed = parseInt(feedSelect.value);
@@ -7616,6 +7617,13 @@ function init() {
 
     printSettingsDialog.classList.add('hidden');
     setStatus('Print settings saved');
+  };
+  $('#print-settings-save').addEventListener('click', savePrintSettings);
+
+  // Save & Print: printing from the dialog always uses (and keeps) what is in it
+  $('#print-settings-print').addEventListener('click', () => {
+    savePrintSettings();
+    handlePrint();
   });
 
   // Close dialog on backdrop click

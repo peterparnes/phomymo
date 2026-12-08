@@ -1314,6 +1314,7 @@
           <button id="print-settings-reset" class="flex-1 px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50 text-sm">Reset</button>
           <button id="print-settings-save" class="flex-1 px-4 py-2 bg-gray-900 text-white rounded-lg hover:bg-gray-800 text-sm">Save</button>
         </div>
+        <button id="print-settings-print" class="w-full px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm" title="Save these settings and print the current label">Save &amp; Print</button>
       </div>
     </div>
   </div>
@@ -2151,7 +2152,7 @@
     pdfjsModule.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.0.379/pdf.worker.min.mjs';
     window.pdfjsLib = pdfjsModule;
   </script>
-  <script type="module" src="app.js?v=155"></script>
+  <script type="module" src="app.js?v=156"></script>
   <script>
     // Show body once styles are ready
     requestAnimationFrame(() => {
