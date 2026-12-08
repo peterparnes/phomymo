@@ -541,6 +541,11 @@ export class BLETransport {
         value = data[2] === 0x88 ? 'out' : 'ok';
         field = 'paper';
         this.printerInfo.paper = value;
+        if (this._paperWaiter) {
+          const resolve = this._paperWaiter;
+          this._paperWaiter = null;
+          resolve(value);
+        }
         break;
 
       case 0x07: // Firmware
@@ -648,6 +653,25 @@ export class BLETransport {
 
     console.log(`Querying ${queryType}...`);
     await this.send(new Uint8Array(command));
+  }
+
+  /**
+   * Ask the printer whether it has paper.
+   * @param {number} timeoutMs - How long to wait for the answer
+   * @returns {Promise<'ok'|'out'|null>} null when the printer did not answer
+   */
+  async getPaperStatus(timeoutMs = 700) {
+    if (!this.isConnected()) return null;
+    const answer = new Promise(resolve => { this._paperWaiter = resolve; });
+    try {
+      await this.query('paper');
+    } catch {
+      this._paperWaiter = null;
+      return null;
+    }
+    const result = await Promise.race([answer, sleep(timeoutMs).then(() => null)]);
+    this._paperWaiter = null;
+    return result;
   }
 
   /**
