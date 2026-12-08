@@ -6,9 +6,9 @@
 
 import { CanvasRenderer } from './canvas.js?v=116';
 import { BLETransport } from './ble.js?v=105';
-import { USBTransport } from './usb.js?v=103';
+import { USBTransport } from './usb.js?v=104';
 import { sleep, whileHoldingPrintLock } from './utils/timers.js';
-import { print, printDensityTest, isDSeriesPrinter, isP12Printer, isA30Printer, isTapePrinter, isPM241Printer, isTSPLPrinter, isRotatedPrinter, getPrinterWidthBytes, getPrinterDpi, getPrinterAlignment, getPrinterDescription, isDeviceRecognized, getMatchedPattern, loadPrinterDefinitions, getAllPrinterDefinitions, getPrinterDefinition, getCustomPrinterDefinitions, saveCustomPrinterDefinition, deleteCustomPrinterDefinition, isBuiltinPrinter, resetBuiltinPrinter, getAvailableProtocols, getAvailableLabelPresets, getDetectedDefinition } from './printer.js?v=128';
+import { print, resetPrinter, printDensityTest, isDSeriesPrinter, isP12Printer, isA30Printer, isTapePrinter, isPM241Printer, isTSPLPrinter, isRotatedPrinter, getPrinterWidthBytes, getPrinterDpi, getPrinterAlignment, getPrinterDescription, isDeviceRecognized, getMatchedPattern, loadPrinterDefinitions, getAllPrinterDefinitions, getPrinterDefinition, getCustomPrinterDefinitions, saveCustomPrinterDefinition, deleteCustomPrinterDefinition, isBuiltinPrinter, resetBuiltinPrinter, getAvailableProtocols, getAvailableLabelPresets, getDetectedDefinition } from './printer.js?v=129';
 import {
   generateId,
   createTextElement,
@@ -634,6 +634,22 @@ function hidePrintProgress() {
     document.title = titleBeforePrint;
     titleBeforePrint = null;
   }
+}
+
+/**
+ * True while labels are being sent. Leaving the page then would cut a label off halfway.
+ */
+let printJobRunning = false;
+
+function runPrintJob(job) {
+  return whileHoldingPrintLock(async () => {
+    printJobRunning = true;
+    try {
+      return await job();
+    } finally {
+      printJobRunning = false;
+    }
+  });
 }
 
 /**
@@ -2069,7 +2085,7 @@ async function handleBatchPrint() {
       : `Printing ${totalRecords} Label${totalRecords !== 1 ? 's' : ''}`;
     showPrintProgress(labelText, totalRows);
 
-    await whileHoldingPrintLock(async () => {
+    await runPrintJob(async () => {
     for (let rowIndex = 0; rowIndex < totalRows; rowIndex++) {
       // Check for paper, then for cancellation
       const paper = await ensurePaper(rowIndex + 1, totalRows, printerModel);
@@ -4963,7 +4979,7 @@ async function handlePrint() {
     if (multiple) showPrintProgress(`Printing ${copies} copies`, copies);
 
     let printed = 0;
-    await whileHoldingPrintLock(async () => {
+    await runPrintJob(async () => {
       for (let copy = 1; copy <= copies; copy++) {
         if (isPrintCancelled()) break;
         const paper = await ensurePaper(copy, copies, printerModel);
@@ -7435,6 +7451,41 @@ function init() {
     }
   });
 
+  // Reset a printer that only feeds blank labels (stuck waiting for the rest of an image)
+  $('#printer-info-reset')?.addEventListener('click', async () => {
+    const btn = $('#printer-info-reset');
+    if (!state.transport?.isConnected?.()) {
+      setStatus('Connect to the printer first');
+      return;
+    }
+    if (printJobRunning) {
+      setStatus('Wait until printing has finished');
+      return;
+    }
+    const deviceName = state.transport.getDeviceName?.() || '';
+    const printerModel = state.printSettings.printerModel;
+    if (isTSPLPrinter(deviceName, printerModel)) {
+      setStatus('Reset is not needed for this printer type');
+      return;
+    }
+    btn.disabled = true;
+    try {
+      setStatus('Resetting printer...');
+      // Enough zero bytes for an image of about 200 mm at this printer's width
+      const widthBytes = getPrinterWidthBytes(deviceName, printerModel) || 72;
+      await runPrintJob(() => resetPrinter(state.transport, {
+        isBLE: state.connectionType === 'ble',
+        bytes: widthBytes * 1600,
+      }));
+      setStatus('Printer reset. If labels are still blank, switch the printer off and on.');
+    } catch (error) {
+      logError(error, 'resetPrinter');
+      setStatus(`Reset failed: ${error.message}`);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
   $('#printer-info-refresh').addEventListener('click', async () => {
     if (state.transport?.isConnected() && state.transport.queryAll) {
       try {
@@ -8401,6 +8452,15 @@ function init() {
 
   // Open the design that was in use last time
   restoreLastDesign();
+
+  // Warn before leaving the page in the middle of a print: a label cut off halfway leaves the
+  // printer waiting for the rest of it.
+  window.addEventListener('beforeunload', (e) => {
+    if (printJobRunning) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
 
   // Cleanup on page unload
   window.addEventListener('beforeunload', () => {

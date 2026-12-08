@@ -612,7 +612,86 @@ function rotateRaster90CCW(data, widthBytes, heightLines) {
  * @param {number} options.feed - Feed after print in dots (default 32)
  * @param {Function} options.onProgress - Progress callback (percent)
  */
+// =============================================================================
+// RECOVERING A PRINTER LEFT WAITING FOR IMAGE DATA
+// =============================================================================
+//
+// A label is sent as one raster command (GS v 0) that tells the printer how many bytes of image
+// follow. If a label is cut off halfway (an error, a reload or a closed tab mid-print), the
+// printer keeps waiting for the rest: it then reads the next job's commands as pixels and that
+// job's pixels as commands, and only prints blank labels until it is switched off and on.
+//
+// So every job is marked as unfinished while it is sent (in localStorage, which survives a
+// reload). If the previous job never finished, the next one first sends enough zero bytes to
+// complete the stuck image, then ESC @ to reset. Zero bytes are blank pixels inside an image and
+// NUL (ignored) otherwise, so this costs at most one blank label and nothing when nothing is stuck.
+
+const UNFINISHED_JOB_KEY = 'phomymo_unfinished_job';
+const MIN_RECOVERY_BYTES = 16384;
+
+function readUnfinishedJob() {
+  try {
+    return Number(localStorage.getItem(UNFINISHED_JOB_KEY)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function markUnfinishedJob(bytes) {
+  try {
+    if (bytes > 0) localStorage.setItem(UNFINISHED_JOB_KEY, String(bytes));
+    else localStorage.removeItem(UNFINISHED_JOB_KEY);
+  } catch {
+    // Storage unavailable: recovery then only works through the Reset printer button.
+  }
+}
+
+/**
+ * Bring a printer that waits for image data back to a clean state: send `bytes` zero bytes
+ * (at least 16 KB), then ESC @.
+ * @param {Object} transport - BLE or USB transport
+ * @param {Object} options - { isBLE, bytes }
+ */
+export async function resetPrinter(transport, options = {}) {
+  const { isBLE = false, bytes = 0 } = options;
+  const total = Math.max(MIN_RECOVERY_BYTES, bytes);
+  const chunkSize = isBLE ? 128 : 4096;
+  const zeros = new Uint8Array(chunkSize);
+  // A USB printer-class device can drop whatever it is waiting for on request.
+  if (transport.softReset) {
+    await transport.softReset();
+    await transport.delay(300);
+  }
+  console.warn(`Resetting printer: sending ${total} zero bytes, then ESC @`);
+  for (let sent = 0; sent < total; sent += chunkSize) {
+    await transport.send(zeros.subarray(0, Math.min(chunkSize, total - sent)));
+    if (isBLE) await transport.delay(20);
+  }
+  await transport.delay(300);
+  await transport.send(CMD.INIT);
+  await transport.delay(300);
+  markUnfinishedJob(0);
+}
+
 export async function print(transport, rasterData, options = {}) {
+  const { isBLE = false, deviceName = '', printerModel = 'auto' } = options;
+  const { data } = rasterData;
+  const isTSPLJob = isTSPLPrinter(deviceName, printerModel);
+
+  // TSPL printers (PM-241) use a text protocol; the raster recovery below does not apply.
+  if (!isTSPLJob) {
+    const unfinished = readUnfinishedJob();
+    if (unfinished > 0) {
+      console.warn('The previous print did not finish; resetting the printer first');
+      await resetPrinter(transport, { isBLE, bytes: unfinished });
+    }
+    markUnfinishedJob(data.length + 64);
+  }
+  await printJob(transport, rasterData, options);
+  if (!isTSPLJob) markUnfinishedJob(0);
+}
+
+async function printJob(transport, rasterData, options = {}) {
   const { isBLE = false, deviceName = '', printerModel = 'auto', density = 6, feed = 32, continuous = false, onProgress = null } = options;
   const { data, widthBytes, heightLines } = rasterData;
 
@@ -1019,15 +1098,15 @@ async function printUSB(transport, data, widthBytes, heightLines, density, feed,
   console.log('Sending header...');
   await transport.send(CMD.RASTER_HEADER(widthBytes, heightLines));
 
-  // Send data in 512-byte chunks
+  // Send data in 4 KB chunks without pauses: USB has its own flow control (the printer holds a
+  // transfer until it has room), and gaps inside an image only give the printer a chance to give
+  // up on it halfway.
   console.log('Sending data...');
-  const chunkSize = 512;
-  const totalChunks = Math.ceil(data.length / chunkSize);
+  const chunkSize = 4096;
 
   for (let i = 0; i < data.length; i += chunkSize) {
     const chunk = data.slice(i, Math.min(i + chunkSize, data.length));
     await transport.send(chunk);
-    await transport.delay(20);
 
     if (onProgress) {
       const progress = Math.round((i + chunk.length) / data.length * 100);

@@ -136,14 +136,17 @@ export class USBTransport {
 
     // Find and claim printer interface
     let interfaceNum = 0;
+    this.isPrinterClass = false;
     for (const iface of this.device.configuration.interfaces) {
       for (const alt of iface.alternates) {
         if (alt.interfaceClass === 7) { // Printer class
           interfaceNum = iface.interfaceNumber;
+          this.isPrinterClass = true;
           break;
         }
       }
     }
+    this.interfaceNumber = interfaceNum;
 
     await this.device.claimInterface(interfaceNum);
     console.log(`Claimed interface ${interfaceNum}`);
@@ -207,6 +210,29 @@ export class USBTransport {
         }
       }
       i += 2;
+    }
+  }
+
+  /**
+   * USB printer class SOFT_RESET: the printer empties its buffers and resets its USB pipes, which
+   * also drops an image it is still waiting for. Only printer-class interfaces support it.
+   * @returns {Promise<boolean>} whether the printer accepted the request
+   */
+  async softReset() {
+    if (!this.connected || !this.device || !this.isPrinterClass) return false;
+    try {
+      const result = await this.device.controlTransferOut({
+        requestType: 'class',
+        recipient: 'interface',
+        request: 0x02, // SOFT_RESET
+        value: 0,
+        index: this.interfaceNumber,
+      });
+      console.log('USB printer soft reset:', result?.status);
+      return result?.status === 'ok';
+    } catch (e) {
+      console.warn('USB printer soft reset failed:', e.message);
+      return false;
     }
   }
 
