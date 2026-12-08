@@ -172,7 +172,8 @@ export class USBTransport {
     this.connected = true;
     this.printerInfo = { paper: null };
     console.log('USB connected to', this.device.productName, this.endpointIn ? '(status replies on)' : '(no status endpoint)');
-    if (this.endpointIn) this.readStatusLoop();
+    // The status channel is only opened when a paper query is first sent (not for every printer:
+    // an IN read held open all the time is one more thing cheap firmware can trip over).
   }
 
   /**
@@ -220,6 +221,12 @@ export class USBTransport {
    */
   async getPaperStatus(timeoutMs = 700) {
     if (!this.connected || !this.endpointIn) return null;
+    if (!this.statusLoop) {
+      const loop = this.readStatusLoop().finally(() => {
+        if (this.statusLoop === loop) this.statusLoop = null;
+      });
+      this.statusLoop = loop;
+    }
     const answer = new Promise(resolve => { this._paperWaiter = resolve; });
     try {
       await this.send(PAPER_QUERY);
@@ -250,6 +257,19 @@ export class USBTransport {
   }
 
   /**
+   * Close the device and open it again (new claim, endpoints and status channel).
+   */
+  async reopen(device) {
+    this.connected = false;
+    this._paperWaiter?.(null);
+    this.statusLoop = null; // the old loop ends when the device closes
+    try { await device.close(); } catch { /* already closed */ }
+    this.endpointOut = null;
+    this.endpointIn = null;
+    await this.connectToDevice(device);
+  }
+
+  /**
    * Send data to the printer
    */
   async send(data) {
@@ -269,8 +289,28 @@ export class USBTransport {
       } catch {
         // Nothing to clear, or the device is gone; the retry below tells which.
       }
-      const result = await this.device.transferOut(this.endpointOut, buffer);
-      if (result?.status === 'stall') throw new Error('USB endpoint stalled');
+      try {
+        const result = await this.device.transferOut(this.endpointOut, buffer);
+        if (result?.status === 'stall') throw new Error('USB endpoint stalled');
+      } catch (retryError) {
+        // Chrome's handle to the device can get stuck while the printer itself is fine (a page
+        // reload then fixes it). Close the device, open it afresh and try once more.
+        console.warn('USB send failed again; reopening the device:', retryError.message);
+        const device = this.device;
+        try {
+          await this.reopen(device);
+          const result = await this.device.transferOut(this.endpointOut, buffer);
+          if (result?.status === 'stall') throw new Error('USB endpoint stalled');
+        } catch (reopenError) {
+          console.warn('USB send failed after reopening; closing the connection:', reopenError.message);
+          this.connected = false;
+          this.device = null;
+          this.endpointOut = null;
+          this.endpointIn = null;
+          try { await device?.close(); } catch { /* already gone */ }
+          throw new Error('The printer stopped responding over USB. Reload the page; if that does not help, switch the printer off and on.');
+        }
+      }
     }
   }
 

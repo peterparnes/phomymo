@@ -692,6 +692,8 @@ export async function print(transport, rasterData, options = {}) {
       try {
         await resetPrinter(transport, { isBLE, bytes: unfinished });
       } catch (error) {
+        // A transport that has given up and closed cannot print either: report why.
+        if (transport.isConnected && !transport.isConnected()) throw error;
         console.warn('Printer reset failed, printing anyway:', error.message);
       }
     }

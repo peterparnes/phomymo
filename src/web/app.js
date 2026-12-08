@@ -6,9 +6,9 @@
 
 import { CanvasRenderer } from './canvas.js?v=116';
 import { BLETransport } from './ble.js?v=105';
-import { USBTransport } from './usb.js?v=105';
+import { USBTransport } from './usb.js?v=106';
 import { sleep, whileHoldingPrintLock } from './utils/timers.js';
-import { print, resetPrinter, supportsPaperQuery, printDensityTest, isDSeriesPrinter, isP12Printer, isA30Printer, isTapePrinter, isPM241Printer, isTSPLPrinter, isRotatedPrinter, getPrinterWidthBytes, getPrinterDpi, getPrinterAlignment, getPrinterDescription, isDeviceRecognized, getMatchedPattern, loadPrinterDefinitions, getAllPrinterDefinitions, getPrinterDefinition, getCustomPrinterDefinitions, saveCustomPrinterDefinition, deleteCustomPrinterDefinition, isBuiltinPrinter, resetBuiltinPrinter, getAvailableProtocols, getAvailableLabelPresets, getDetectedDefinition } from './printer.js?v=130';
+import { print, resetPrinter, supportsPaperQuery, printDensityTest, isDSeriesPrinter, isP12Printer, isA30Printer, isTapePrinter, isPM241Printer, isTSPLPrinter, isRotatedPrinter, getPrinterWidthBytes, getPrinterDpi, getPrinterAlignment, getPrinterDescription, isDeviceRecognized, getMatchedPattern, loadPrinterDefinitions, getAllPrinterDefinitions, getPrinterDefinition, getCustomPrinterDefinitions, saveCustomPrinterDefinition, deleteCustomPrinterDefinition, isBuiltinPrinter, resetBuiltinPrinter, getAvailableProtocols, getAvailableLabelPresets, getDetectedDefinition } from './printer.js?v=131';
 import {
   generateId,
   createTextElement,
@@ -2178,6 +2178,8 @@ async function handleBatchPrint() {
 
   } catch (error) {
     logError(error, 'handleBatchPrint');
+    // A transport that gave up has closed itself; show it, the next print reconnects
+    if (state.transport && !state.transport.isConnected()) updateConnectionStatus(false);
     setStatus(error.message || 'Print failed');
     btn.textContent = originalText;
   } finally {
@@ -5029,6 +5031,8 @@ async function handlePrint() {
 
   } catch (error) {
     logError(error, 'handlePrint');
+    // A transport that gave up has closed itself; show it, the next print reconnects
+    if (state.transport && !state.transport.isConnected()) updateConnectionStatus(false);
     setStatus(error.message || 'Print failed');
     btn.textContent = originalText;
   } finally {
