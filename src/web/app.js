@@ -6,9 +6,9 @@
 
 import { CanvasRenderer } from './canvas.js?v=116';
 import { BLETransport } from './ble.js?v=105';
-import { USBTransport } from './usb.js?v=104';
+import { USBTransport } from './usb.js?v=105';
 import { sleep, whileHoldingPrintLock } from './utils/timers.js';
-import { print, resetPrinter, printDensityTest, isDSeriesPrinter, isP12Printer, isA30Printer, isTapePrinter, isPM241Printer, isTSPLPrinter, isRotatedPrinter, getPrinterWidthBytes, getPrinterDpi, getPrinterAlignment, getPrinterDescription, isDeviceRecognized, getMatchedPattern, loadPrinterDefinitions, getAllPrinterDefinitions, getPrinterDefinition, getCustomPrinterDefinitions, saveCustomPrinterDefinition, deleteCustomPrinterDefinition, isBuiltinPrinter, resetBuiltinPrinter, getAvailableProtocols, getAvailableLabelPresets, getDetectedDefinition } from './printer.js?v=129';
+import { print, resetPrinter, supportsPaperQuery, printDensityTest, isDSeriesPrinter, isP12Printer, isA30Printer, isTapePrinter, isPM241Printer, isTSPLPrinter, isRotatedPrinter, getPrinterWidthBytes, getPrinterDpi, getPrinterAlignment, getPrinterDescription, isDeviceRecognized, getMatchedPattern, loadPrinterDefinitions, getAllPrinterDefinitions, getPrinterDefinition, getCustomPrinterDefinitions, saveCustomPrinterDefinition, deleteCustomPrinterDefinition, isBuiltinPrinter, resetBuiltinPrinter, getAvailableProtocols, getAvailableLabelPresets, getDetectedDefinition } from './printer.js?v=130';
 import {
   generateId,
   createTextElement,
@@ -670,7 +670,10 @@ async function checkPaper(printerModel) {
   const transport = state.transport;
   if (!transport?.getPaperStatus) return null;
   const deviceName = transport.getDeviceName?.() || '';
-  if (isTSPLPrinter(deviceName, printerModel)) return null;
+  // Printers that must not get the query: only a "paper out" they report on their own counts.
+  if (!supportsPaperQuery(deviceName, printerModel)) {
+    return transport.printerInfo?.paper === 'out' ? 'out' : null;
+  }
   if (paperCheck.unanswered) {
     // Still honour a "paper out" the printer reported on its own.
     return transport.printerInfo?.paper === 'out' ? 'out' : null;
