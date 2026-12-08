@@ -451,6 +451,15 @@ export function isTSPLPrinter(deviceName, modelOverride = 'auto') {
   return _resolveConfig(deviceName, modelOverride).protocol === 'tspl';
 }
 
+/**
+ * Whether the printer may be sent the paper status query 1F 11 11. Not for TSPL printers
+ * (another protocol), and not for the M110 family, where 1F 11 <n> means "set media type n":
+ * the query would change the media setting instead of asking for paper.
+ */
+export function supportsPaperQuery(deviceName, modelOverride = 'auto') {
+  return !isTSPLPrinter(deviceName, modelOverride) && !isM110Printer(deviceName, modelOverride);
+}
+
 function isM110Printer(deviceName, modelOverride = 'auto') {
   return _resolveConfig(deviceName, modelOverride).protocol === 'm110';
 }
@@ -657,11 +666,6 @@ export async function resetPrinter(transport, options = {}) {
   const total = Math.max(MIN_RECOVERY_BYTES, bytes);
   const chunkSize = isBLE ? 128 : 4096;
   const zeros = new Uint8Array(chunkSize);
-  // A USB printer-class device can drop whatever it is waiting for on request.
-  if (transport.softReset) {
-    await transport.softReset();
-    await transport.delay(300);
-  }
   console.warn(`Resetting printer: sending ${total} zero bytes, then ESC @`);
   for (let sent = 0; sent < total; sent += chunkSize) {
     await transport.send(zeros.subarray(0, Math.min(chunkSize, total - sent)));
@@ -682,8 +686,14 @@ export async function print(transport, rasterData, options = {}) {
   if (!isTSPLJob) {
     const unfinished = readUnfinishedJob();
     if (unfinished > 0) {
+      // Cleared first, so a reset that fails is tried once and never again on every print.
+      markUnfinishedJob(0);
       console.warn('The previous print did not finish; resetting the printer first');
-      await resetPrinter(transport, { isBLE, bytes: unfinished });
+      try {
+        await resetPrinter(transport, { isBLE, bytes: unfinished });
+      } catch (error) {
+        console.warn('Printer reset failed, printing anyway:', error.message);
+      }
     }
     markUnfinishedJob(data.length + 64);
   }

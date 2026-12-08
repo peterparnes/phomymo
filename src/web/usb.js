@@ -214,29 +214,6 @@ export class USBTransport {
   }
 
   /**
-   * USB printer class SOFT_RESET: the printer empties its buffers and resets its USB pipes, which
-   * also drops an image it is still waiting for. Only printer-class interfaces support it.
-   * @returns {Promise<boolean>} whether the printer accepted the request
-   */
-  async softReset() {
-    if (!this.connected || !this.device || !this.isPrinterClass) return false;
-    try {
-      const result = await this.device.controlTransferOut({
-        requestType: 'class',
-        recipient: 'interface',
-        request: 0x02, // SOFT_RESET
-        value: 0,
-        index: this.interfaceNumber,
-      });
-      console.log('USB printer soft reset:', result?.status);
-      return result?.status === 'ok';
-    } catch (e) {
-      console.warn('USB printer soft reset failed:', e.message);
-      return false;
-    }
-  }
-
-  /**
    * Ask the printer whether it has paper.
    * @param {number} timeoutMs - How long to wait for the answer
    * @returns {Promise<'ok'|'out'|null>} null when the printer cannot or did not answer
@@ -281,7 +258,20 @@ export class USBTransport {
     }
 
     const buffer = data instanceof Uint8Array ? data : new Uint8Array(data);
-    await this.device.transferOut(this.endpointOut, buffer);
+    try {
+      const result = await this.device.transferOut(this.endpointOut, buffer);
+      if (result?.status === 'stall') throw new Error('USB endpoint stalled');
+    } catch (error) {
+      // A halted endpoint can be cleared; try once more before giving up.
+      console.warn('USB send failed, clearing the endpoint and retrying once:', error.message);
+      try {
+        await this.device.clearHalt('out', this.endpointOut);
+      } catch {
+        // Nothing to clear, or the device is gone; the retry below tells which.
+      }
+      const result = await this.device.transferOut(this.endpointOut, buffer);
+      if (result?.status === 'stall') throw new Error('USB endpoint stalled');
+    }
   }
 
   /**
