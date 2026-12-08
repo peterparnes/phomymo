@@ -14,6 +14,9 @@ const USB_DEVICE_FILTERS = [
   { vendorId: 0x2e3c }, // Any device from this vendor
 ];
 
+// Status query for paper (same command as over Bluetooth); the answer is 1A 06 88 (out) or 1A 06 89
+const PAPER_QUERY = new Uint8Array([0x1F, 0x11, 0x11]);
+
 // Chunk size and delay for USB transfers
 const CHUNK_SIZE = 512;
 const CHUNK_DELAY = 20;
@@ -145,13 +148,16 @@ export class USBTransport {
     await this.device.claimInterface(interfaceNum);
     console.log(`Claimed interface ${interfaceNum}`);
 
-    // Find OUT endpoint
+    // Find OUT endpoint, and an IN endpoint for status replies if the printer has one
     const iface = this.device.configuration.interfaces[interfaceNum];
+    this.endpointIn = null;
     for (const alt of iface.alternates) {
       for (const endpoint of alt.endpoints) {
-        if (endpoint.direction === 'out') {
+        if (endpoint.direction === 'out' && !this.endpointOut) {
           this.endpointOut = endpoint.endpointNumber;
-          break;
+        }
+        if (endpoint.direction === 'in' && endpoint.type !== 'interrupt' && !this.endpointIn) {
+          this.endpointIn = endpoint.endpointNumber;
         }
       }
     }
@@ -161,7 +167,66 @@ export class USBTransport {
     }
 
     this.connected = true;
-    console.log('USB connected to', this.device.productName);
+    this.printerInfo = { paper: null };
+    console.log('USB connected to', this.device.productName, this.endpointIn ? '(status replies on)' : '(no status endpoint)');
+    if (this.endpointIn) this.readStatusLoop();
+  }
+
+  /**
+   * Keep one read open on the IN endpoint and parse status messages (1A type value).
+   * The printer answers status queries here, and some models report "paper out" on their own.
+   */
+  async readStatusLoop() {
+    const device = this.device;
+    while (this.connected && this.device === device && this.endpointIn) {
+      let result;
+      try {
+        result = await device.transferIn(this.endpointIn, 64);
+      } catch {
+        break; // device closed or unplugged
+      }
+      const data = result?.data;
+      if (result?.status !== 'ok' || !data || data.byteLength === 0) {
+        await this.delay(200); // avoid a busy loop on empty reads or stalls
+        continue;
+      }
+      this.handleStatus(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+    }
+  }
+
+  handleStatus(bytes) {
+    for (let i = 0; i + 2 < bytes.length; i++) {
+      if (bytes[i] !== 0x1A) continue;
+      if (bytes[i + 1] === 0x06) {
+        const paper = bytes[i + 2] === 0x88 ? 'out' : 'ok';
+        this.printerInfo.paper = paper;
+        if (this._paperWaiter) {
+          const resolve = this._paperWaiter;
+          this._paperWaiter = null;
+          resolve(paper);
+        }
+      }
+      i += 2;
+    }
+  }
+
+  /**
+   * Ask the printer whether it has paper.
+   * @param {number} timeoutMs - How long to wait for the answer
+   * @returns {Promise<'ok'|'out'|null>} null when the printer cannot or did not answer
+   */
+  async getPaperStatus(timeoutMs = 700) {
+    if (!this.connected || !this.endpointIn) return null;
+    const answer = new Promise(resolve => { this._paperWaiter = resolve; });
+    try {
+      await this.send(PAPER_QUERY);
+    } catch {
+      this._paperWaiter = null;
+      return null;
+    }
+    const result = await Promise.race([answer, this.delay(timeoutMs).then(() => null)]);
+    this._paperWaiter = null;
+    return result;
   }
 
   /**
@@ -178,6 +243,7 @@ export class USBTransport {
     this.connected = false;
     this.device = null;
     this.endpointOut = null;
+    this.endpointIn = null;
   }
 
   /**

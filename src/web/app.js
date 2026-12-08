@@ -5,8 +5,8 @@
  */
 
 import { CanvasRenderer } from './canvas.js?v=116';
-import { BLETransport } from './ble.js?v=104';
-import { USBTransport } from './usb.js?v=102';
+import { BLETransport } from './ble.js?v=105';
+import { USBTransport } from './usb.js?v=103';
 import { sleep, whileHoldingPrintLock } from './utils/timers.js';
 import { print, printDensityTest, isDSeriesPrinter, isP12Printer, isA30Printer, isTapePrinter, isPM241Printer, isTSPLPrinter, isRotatedPrinter, getPrinterWidthBytes, getPrinterDpi, getPrinterAlignment, getPrinterDescription, isDeviceRecognized, getMatchedPattern, loadPrinterDefinitions, getAllPrinterDefinitions, getPrinterDefinition, getCustomPrinterDefinitions, saveCustomPrinterDefinition, deleteCustomPrinterDefinition, isBuiltinPrinter, resetBuiltinPrinter, getAvailableProtocols, getAvailableLabelPresets, getDetectedDefinition } from './printer.js?v=128';
 import {
@@ -600,6 +600,7 @@ function showPrintProgress(title, total) {
   $('#progress-detail').textContent = `0 of ${total} · ${total} left`;
   $('#progress-cancel').disabled = false;
   $('#progress-cancel').textContent = 'Stop printing';
+  $('#progress-paper').classList.add('hidden');
   modal.classList.remove('hidden');
   modal.classList.add('flex');
   if (titleBeforePrint === null) titleBeforePrint = document.title;
@@ -640,6 +641,85 @@ function hidePrintProgress() {
  */
 function isPrintCancelled() {
   return printProgressCancelled;
+}
+
+/**
+ * Paper status. Phomemo printers answer the status query 1F 11 11 with 1A 06 88 when they are
+ * out of paper. TSPL printers (PM-241) speak another protocol and are not asked. A printer that
+ * does not answer once is not asked again on this connection, so it is never slowed down.
+ */
+const paperCheck = { unanswered: false };
+
+async function checkPaper(printerModel) {
+  const transport = state.transport;
+  if (!transport?.getPaperStatus) return null;
+  const deviceName = transport.getDeviceName?.() || '';
+  if (isTSPLPrinter(deviceName, printerModel)) return null;
+  if (paperCheck.unanswered) {
+    // Still honour a "paper out" the printer reported on its own.
+    return transport.printerInfo?.paper === 'out' ? 'out' : null;
+  }
+  const status = await transport.getPaperStatus(700);
+  if (status === null) paperCheck.unanswered = true;
+  return status;
+}
+
+/**
+ * Before label `labelNo` of `total`: if the printer is out of paper, pause with Continue,
+ * Reprint and Stop. Resolves 'go', 'reprint' (print the previous label again first) or 'stop'.
+ */
+async function ensurePaper(labelNo, total, printerModel) {
+  if (await checkPaper(printerModel) !== 'out') return 'go';
+
+  const modal = $('#print-progress-modal');
+  const openedHere = modal.classList.contains('hidden');
+  if (openedHere) showPrintProgress('Printing', total);
+  const panel = $('#progress-paper');
+  const reprint = $('#progress-reprint');
+  const message = $('#progress-paper-message');
+  reprint.classList.toggle('hidden', labelNo <= 1);
+  reprint.textContent = `Reprint label ${labelNo - 1}, then continue`;
+  message.textContent = labelNo > 1
+    ? `The printer is out of paper. Label ${labelNo - 1} may not have printed completely. Load paper, then continue.`
+    : 'The printer is out of paper. Load paper, then continue.';
+  panel.classList.remove('hidden');
+  $('#progress-subtitle').textContent = 'Paused: out of paper';
+  if (titleBeforePrint !== null) document.title = `(Out of paper) ${titleBeforePrint}`;
+  showToast('The printer is out of paper', 'warning');
+
+  let choice;
+  for (;;) {
+    choice = await new Promise(resolve => {
+      const done = (value) => {
+        $('#progress-continue').removeEventListener('click', onContinue);
+        reprint.removeEventListener('click', onReprint);
+        $('#progress-cancel').removeEventListener('click', onStop);
+        resolve(value);
+      };
+      const onContinue = () => done('go');
+      const onReprint = () => done('reprint');
+      const onStop = () => done('stop');
+      $('#progress-continue').addEventListener('click', onContinue);
+      reprint.addEventListener('click', onReprint);
+      $('#progress-cancel').addEventListener('click', onStop);
+    });
+    if (choice === 'stop') break;
+    // Make sure paper really is back before going on.
+    paperCheck.unanswered = false;
+    if (state.transport?.printerInfo) state.transport.printerInfo.paper = null;
+    if (await checkPaper(printerModel) !== 'out') break;
+    message.textContent = 'The printer still reports no paper. Load paper, then continue.';
+  }
+
+  panel.classList.add('hidden');
+  if (choice === 'stop') {
+    printProgressCancelled = true;
+  } else if (openedHere) {
+    hidePrintProgress();
+  } else {
+    $('#progress-subtitle').textContent = 'Continuing...';
+  }
+  return choice;
 }
 
 /**
@@ -1991,7 +2071,9 @@ async function handleBatchPrint() {
 
     await whileHoldingPrintLock(async () => {
     for (let rowIndex = 0; rowIndex < totalRows; rowIndex++) {
-      // Check for cancellation
+      // Check for paper, then for cancellation
+      const paper = await ensurePaper(rowIndex + 1, totalRows, printerModel);
+      if (paper === 'reprint') rowIndex -= 1; // print the previous label again, then go on
       if (isPrintCancelled()) {
         showToast(`Printing cancelled after ${rowIndex} row${rowIndex !== 1 ? 's' : ''}`, 'warning');
         break;
@@ -2062,7 +2144,11 @@ async function handleBatchPrint() {
     }
     });
 
-    if (!isPrintCancelled()) {
+    if (!isPrintCancelled() && await checkPaper(printerModel) === 'out') {
+      const msg = 'The printer ran out of paper: the last label may not have printed completely';
+      showToast(msg, 'warning');
+      setStatus(msg);
+    } else if (!isPrintCancelled()) {
       const successMsg = isMultiLabel && !cloneMode
         ? `Printed ${totalRows} row${totalRows !== 1 ? 's' : ''} (${totalRecords} labels)!`
         : `Printed ${totalRecords} label${totalRecords !== 1 ? 's' : ''}!`;
@@ -4748,6 +4834,7 @@ async function handleConnect(event) {
     }
 
     await state.transport.connect({ showAllDevices });
+    paperCheck.unanswered = false;
 
     if (!state.transport.isConnected()) {
       throw new Error('Connection failed');
@@ -4879,6 +4966,9 @@ async function handlePrint() {
     await whileHoldingPrintLock(async () => {
       for (let copy = 1; copy <= copies; copy++) {
         if (isPrintCancelled()) break;
+        const paper = await ensurePaper(copy, copies, printerModel);
+        if (paper === 'stop') break;
+        if (paper === 'reprint') copy -= 1; // print the previous copy again, then go on
         const copyText = multiple ? ` (${copy}/${copies})` : '';
         setStatus(`Printing${copyText}...`);
         if (multiple) updatePrintProgress(copy, copies, `Printing copy ${copy}...`);
@@ -4905,8 +4995,12 @@ async function handlePrint() {
       }
     });
 
-    if (multiple && printed < copies) {
-      const msg = `Printing stopped after ${printed} of ${copies} copies`;
+    if (printed < copies) {
+      const msg = multiple ? `Printing stopped after ${printed} of ${copies} copies` : 'Printing stopped';
+      showToast(msg, 'warning');
+      setStatus(msg);
+    } else if (await checkPaper(printerModel) === 'out') {
+      const msg = 'The printer ran out of paper: the last label may not have printed completely';
       showToast(msg, 'warning');
       setStatus(msg);
     } else {
@@ -5000,6 +5094,7 @@ function handleSave() {
 
     // Update current design name and mobile display
     state.currentDesignName = name;
+    safeStorageSet(LAST_DESIGN_KEY, name);
     updateMobileLabelName();
 
     const templateInfo = state.templateData.length > 0
@@ -5368,6 +5463,22 @@ function getElementLabel(el) {
   }
 }
 
+// Name of the design that was last loaded or saved; it is opened again when the page loads.
+const LAST_DESIGN_KEY = 'phomymo_last_design';
+
+/**
+ * Open the design that was in use when the page was last left, if it still exists.
+ */
+function restoreLastDesign() {
+  const name = safeStorageGet(LAST_DESIGN_KEY);
+  if (!name) return;
+  if (!loadDesign(name)) {
+    safeStorageSet(LAST_DESIGN_KEY, '');
+    return;
+  }
+  handleLoad(name);
+}
+
 /**
  * Load a design
  */
@@ -5458,6 +5569,7 @@ function handleLoad(name) {
 
   // Set current design name and update mobile display
   state.currentDesignName = name;
+  safeStorageSet(LAST_DESIGN_KEY, name);
   updateMobileLabelName();
 
   render();
@@ -8286,6 +8398,9 @@ function init() {
 
   // Initialize printer model prompt listeners
   initPrinterModelPrompt();
+
+  // Open the design that was in use last time
+  restoreLastDesign();
 
   // Cleanup on page unload
   window.addEventListener('beforeunload', () => {

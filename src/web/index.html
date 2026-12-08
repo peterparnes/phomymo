@@ -1826,6 +1826,11 @@
         <div id="progress-bar" class="bg-purple-600 h-3 rounded-full transition-all duration-300" style="width: 0%"></div>
       </div>
       <div class="text-center text-sm text-gray-500" id="progress-detail">0 of 0</div>
+      <div id="progress-paper" class="hidden mt-4 space-y-2">
+        <div id="progress-paper-message" class="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-2 text-center">The printer is out of paper. Load paper, then continue.</div>
+        <button id="progress-continue" class="w-full px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm">Continue</button>
+        <button id="progress-reprint" class="w-full px-4 py-2 border border-blue-300 text-blue-700 rounded-lg hover:bg-blue-50 text-sm">Reprint the last label, then continue</button>
+      </div>
       <button id="progress-cancel" class="mt-4 w-full px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50 text-sm">
         Cancel
       </button>
@@ -2143,7 +2148,7 @@
     pdfjsModule.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.0.379/pdf.worker.min.mjs';
     window.pdfjsLib = pdfjsModule;
   </script>
-  <script type="module" src="app.js?v=153"></script>
+  <script type="module" src="app.js?v=154"></script>
   <script>
     // Show body once styles are ready
     requestAnimationFrame(() => {
