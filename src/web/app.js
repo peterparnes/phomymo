@@ -5106,6 +5106,7 @@ function handleSave() {
     }
 
     saveDesign(name, designData);
+    markDesignSaved();
     hideSaveDialog();
 
     // Update current design name and mobile display
@@ -5483,6 +5484,29 @@ function getElementLabel(el) {
 const LAST_DESIGN_KEY = 'phomymo_last_design';
 
 /**
+ * Unsaved changes: the design as it was when it was last loaded or saved. The page asks before
+ * it is reloaded or closed while the current design differs from it.
+ */
+let savedDesignSnapshot = null;
+
+function designSnapshot() {
+  return JSON.stringify({
+    elements: state.elements,
+    labelSize: state.labelSize,
+    templateData: state.templateData,
+    multiLabel: state.multiLabel.enabled ? state.multiLabel : null,
+  });
+}
+
+function markDesignSaved() {
+  savedDesignSnapshot = designSnapshot();
+}
+
+function hasUnsavedChanges() {
+  return savedDesignSnapshot !== null && designSnapshot() !== savedDesignSnapshot;
+}
+
+/**
  * Open the design that was in use when the page was last left, if it still exists.
  */
 function restoreLastDesign() {
@@ -5586,6 +5610,7 @@ function handleLoad(name) {
   // Set current design name and update mobile display
   state.currentDesignName = name;
   safeStorageSet(LAST_DESIGN_KEY, name);
+  markDesignSaved();
   updateMobileLabelName();
 
   render();
@@ -8460,11 +8485,14 @@ function init() {
 
   // Open the design that was in use last time
   restoreLastDesign();
+  // Whatever is shown now (the restored design, or an empty one) counts as saved
+  markDesignSaved();
 
   // Warn before leaving the page in the middle of a print: a label cut off halfway leaves the
   // printer waiting for the rest of it.
   window.addEventListener('beforeunload', (e) => {
-    if (printJobRunning) {
+    // Unsaved changes, or a print in progress: let the browser ask first
+    if (printJobRunning || hasUnsavedChanges()) {
       e.preventDefault();
       e.returnValue = '';
     }
