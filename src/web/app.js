@@ -6030,12 +6030,39 @@ function isMobileViewport() {
   return window.matchMedia('(max-width: 767px)').matches;
 }
 
+let zoomFloatingHome = null;
+let zoomFloatingClass = '';
+
+/**
+ * Zoom controls sit in the toolbar on desktop. The toolbar is hidden on mobile, so there
+ * they float over the canvas as before.
+ */
+function placeZoomControls() {
+  const controls = $('#zoom-controls');
+  const slot = $('#zoom-toolbar-slot');
+  if (!controls || !slot) return;
+  if (!zoomFloatingHome) {
+    zoomFloatingHome = { parent: controls.parentNode, next: controls.nextSibling };
+    zoomFloatingClass = controls.className;
+  }
+  if (state.mobile.isMobile) {
+    if (controls.parentNode !== zoomFloatingHome.parent) {
+      zoomFloatingHome.parent.insertBefore(controls, zoomFloatingHome.next);
+      controls.className = zoomFloatingClass;
+    }
+  } else if (controls.parentNode !== slot) {
+    slot.appendChild(controls);
+    controls.className = 'flex items-center gap-1';
+  }
+}
+
 /**
  * Handle viewport changes (resize, orientation)
  */
 function handleViewportChange() {
   const wasMobile = state.mobile.isMobile;
   state.mobile.isMobile = isMobileViewport();
+  placeZoomControls();
 
   if (wasMobile !== state.mobile.isMobile) {
     // Close mobile props panel when switching modes
