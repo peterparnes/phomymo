@@ -597,6 +597,14 @@
         <span id="template-toolbar-label" class="hidden sm:inline">Manage Data</span>
       </button>
 
+      <div class="toolbar-divider hidden sm:block"></div>
+
+      <!-- Print statistics -->
+      <button id="stats-btn" class="toolbar-btn" title="Print statistics">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+        <span class="hidden sm:inline">Stats</span>
+      </button>
+
       <!-- Zoom controls are moved here on desktop (see placeZoomControls in app.js) -->
       <div id="zoom-toolbar-slot" class="ml-auto flex items-center"></div>
     </div>
@@ -1162,6 +1170,29 @@
       <div class="flex gap-2">
         <button id="save-cancel" class="flex-1 px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50">Cancel</button>
         <button id="save-confirm" class="flex-1 px-4 py-2 bg-gray-900 text-white rounded-lg hover:bg-gray-800">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Print Statistics Dialog -->
+  <div id="stats-dialog" class="hidden fixed inset-0 bg-gray-900 bg-opacity-50 flex items-center justify-center z-50 p-4">
+    <div class="bg-white rounded-xl p-6 w-[28rem] max-w-full shadow-xl max-h-[80vh] flex flex-col">
+      <h3 class="text-lg font-semibold text-gray-900 mb-1">Print Statistics</h3>
+      <p class="text-xs text-gray-500 mb-4">Labels printed per saved design, in this browser.</p>
+      <div id="stats-periods" class="flex flex-wrap gap-1 mb-4">
+        <button data-period="today" class="px-2.5 py-1 rounded-lg text-sm">Today</button>
+        <button data-period="yesterday" class="px-2.5 py-1 rounded-lg text-sm">Yesterday</button>
+        <button data-period="week" class="px-2.5 py-1 rounded-lg text-sm">7 days</button>
+        <button data-period="month" class="px-2.5 py-1 rounded-lg text-sm">30 days</button>
+        <button data-period="all" class="px-2.5 py-1 rounded-lg text-sm">All</button>
+      </div>
+      <div id="stats-list" class="flex-1 overflow-y-auto min-h-[100px]"></div>
+      <div class="flex items-center justify-between py-3 text-sm font-semibold text-gray-900">
+        <span>Total</span><span id="stats-total" class="tabular-nums">0</span>
+      </div>
+      <div class="flex gap-2">
+        <button id="stats-clear" class="px-4 py-2 border border-red-200 text-red-700 rounded-lg hover:bg-red-50 text-sm">Reset</button>
+        <button id="stats-close" class="flex-1 px-4 py-2 bg-gray-900 text-white rounded-lg hover:bg-gray-800">Close</button>
       </div>
     </div>
   </div>
@@ -2035,6 +2066,12 @@
             </svg>
             Print Settings
           </button>
+          <button id="mobile-stats-btn" class="w-full px-3 py-2.5 text-left text-sm hover:bg-gray-100 active:bg-gray-200 rounded-lg flex items-center gap-3">
+            <svg class="w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/>
+            </svg>
+            Print Statistics
+          </button>
           <button id="mobile-info-btn" class="w-full px-3 py-2.5 text-left text-sm hover:bg-gray-100 active:bg-gray-200 rounded-lg flex items-center gap-3">
             <svg class="w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
@@ -2155,7 +2192,7 @@
     pdfjsModule.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.0.379/pdf.worker.min.mjs';
     window.pdfjsLib = pdfjsModule;
   </script>
-  <script type="module" src="app.js?v=160"></script>
+  <script type="module" src="app.js?v=161"></script>
   <script>
     // Show body once styles are ready
     requestAnimationFrame(() => {
