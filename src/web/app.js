@@ -8,6 +8,7 @@ import { CanvasRenderer } from './canvas.js?v=116';
 import { BLETransport } from './ble.js?v=105';
 import { USBTransport } from './usb.js?v=106';
 import { sleep, whileHoldingPrintLock } from './utils/timers.js';
+import { recordPrint, getStats, getDay, dayKey, clearStats, UNNAMED } from './utils/print-stats.js?v=1';
 import { print, resetPrinter, supportsPaperQuery, printDensityTest, isDSeriesPrinter, isP12Printer, isA30Printer, isTapePrinter, isPM241Printer, isTSPLPrinter, isRotatedPrinter, getPrinterWidthBytes, getPrinterDpi, getPrinterAlignment, getPrinterDescription, isDeviceRecognized, getMatchedPattern, loadPrinterDefinitions, getAllPrinterDefinitions, getPrinterDefinition, getCustomPrinterDefinitions, saveCustomPrinterDefinition, deleteCustomPrinterDefinition, isBuiltinPrinter, resetBuiltinPrinter, getAvailableProtocols, getAvailableLabelPresets, getDetectedDefinition } from './printer.js?v=131';
 import {
   generateId,
@@ -2155,6 +2156,12 @@ async function handleBatchPrint() {
         },
       });
 
+      // Statistics: labels in this row (records in it, or every zone when cloned)
+      const rowLabels = isMultiLabel
+        ? (cloneMode ? labelsAcross : Math.min(labelsAcross, totalRecords - rowIndex * labelsAcross))
+        : 1;
+      recordPrint(state.currentDesignName, rowLabels);
+
       // Delay between prints
       if (rowIndex < totalRows - 1 && !isPrintCancelled()) {
         updatePrintProgress(rowIndex + 1, totalRows, 'Waiting...');
@@ -2249,6 +2256,7 @@ async function handlePrintSinglePreview() {
       },
     });
 
+    recordPrint(state.currentDesignName, state.multiLabel.enabled ? state.multiLabel.labelsAcross : 1);
     setStatus('Label printed!');
     btn.textContent = originalText;
 
@@ -5008,6 +5016,7 @@ async function handlePrint() {
           },
         });
         printed = copy;
+        recordPrint(state.currentDesignName, state.multiLabel.enabled ? state.multiLabel.labelsAcross : 1);
 
         // Small delay between copies (worker timer: keeps going in a background tab)
         if (copy < copies && !isPrintCancelled()) {
@@ -5039,6 +5048,64 @@ async function handlePrint() {
     btn.disabled = false;
     hidePrintProgress();
   }
+}
+
+// ---------------------------------------------------------------------------
+// Print statistics dialog
+// ---------------------------------------------------------------------------
+
+let statsPeriod = 'today';
+
+function renderPrintStats() {
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  const { rows, total } = {
+    today: () => getStats(1),
+    yesterday: () => getDay(dayKey(yesterday)),
+    week: () => getStats(7),
+    month: () => getStats(30),
+    all: () => getStats(0),
+  }[statsPeriod]();
+
+  document.querySelectorAll('#stats-periods button').forEach(b => {
+    const active = b.dataset.period === statsPeriod;
+    b.classList.toggle('bg-gray-900', active);
+    b.classList.toggle('text-white', active);
+    b.classList.toggle('bg-gray-100', !active);
+    b.classList.toggle('text-gray-700', !active);
+  });
+
+  const list = $('#stats-list');
+  list.replaceChildren();
+  if (rows.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'text-sm text-gray-400 text-center py-8';
+    empty.textContent = 'No labels printed in this period';
+    list.appendChild(empty);
+  }
+  for (const { name, count } of rows) {
+    const row = document.createElement('div');
+    row.className = 'flex items-center justify-between gap-4 py-2 border-b border-gray-100 text-sm';
+    const label = document.createElement('span');
+    label.className = name === UNNAMED ? 'text-gray-400 italic truncate' : 'text-gray-800 truncate';
+    label.textContent = name === UNNAMED ? 'Unsaved design' : name;
+    const num = document.createElement('span');
+    num.className = 'font-semibold text-gray-900 tabular-nums';
+    num.textContent = count;
+    row.append(label, num);
+    list.appendChild(row);
+  }
+  $('#stats-total').textContent = total;
+}
+
+function showPrintStats() {
+  statsPeriod = 'today';
+  renderPrintStats();
+  $('#stats-dialog').classList.remove('hidden');
+}
+
+function hidePrintStats() {
+  $('#stats-dialog').classList.add('hidden');
 }
 
 /**
@@ -6107,6 +6174,10 @@ function initMobileUI() {
     closeMobileMenu();
     $('#print-settings-dialog')?.classList.remove('hidden');
     $('#print-settings-dialog')?.classList.add('flex');
+  });
+  $('#mobile-stats-btn')?.addEventListener('click', () => {
+    closeMobileMenu();
+    showPrintStats();
   });
   $('#mobile-info-btn')?.addEventListener('click', () => {
     closeMobileMenu();
@@ -7443,6 +7514,20 @@ function init() {
     // Reset to M-series sizes when disconnecting/changing connection
     updateLabelSizeDropdown('', 'auto');
     updateLengthAdjustButtons();
+  });
+
+  // Print statistics
+  $('#stats-btn')?.addEventListener('click', showPrintStats);
+  $('#stats-close').addEventListener('click', hidePrintStats);
+  $('#stats-dialog').addEventListener('click', (e) => {
+    if (e.target.id === 'stats-dialog') hidePrintStats();
+  });
+  $('#stats-periods').addEventListener('click', (e) => {
+    const period = e.target.closest('button')?.dataset.period;
+    if (period) { statsPeriod = period; renderPrintStats(); }
+  });
+  $('#stats-clear').addEventListener('click', () => {
+    if (confirm('Delete all print statistics?')) { clearStats(); renderPrintStats(); }
   });
 
   // Info dialog
